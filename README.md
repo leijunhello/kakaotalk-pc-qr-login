@@ -1,172 +1,68 @@
-# KakaoTalk 电脑版不显示二维码 / 账号密码登录失败解决方案
+# KakaoTalk 电脑版扫码登录故障排查
 
->适用场景：
-电脑端整体网络正常，可以正常访问 GitHub、YouTube 等外网服务，但 KakaoTalk PC 客户端无法正常登录，表现为账号密码登录失败、二维码区域一直加载、二维码空白或无法获取二维码。
+适用于 Windows 版 KakaoTalk 的两种情况：二维码一直加载或显示空白，以及**手机提示扫码登录成功，电脑端仍然转圈、进不了聊天界面**。即使浏览器可以正常上网，KakaoTalk 的登录连接仍可能遇到问题。
 
-本文主要面向中文用户。
+English summary: If KakaoTalk for Windows keeps spinning after your phone confirms the QR login, try a known-good single-hop proxy with TUN enabled. In one verified case, the original two-hop route stalled and a single-hop route signed in immediately. The exact cause is unknown. In v2rayN, a process rule can route KakaoTalk through that single hop while leaving the existing chain as the default proxy for other traffic.
 
-English: This guide focuses on troubleshooting KakaoTalk PC login issues, especially when the QR code fails to load or password login fails.
+## 手机确认成功，电脑仍在转圈
 
----
+一次实测中，KakaoTalk 在原来的双跳链式代理下反复卡在扫码之后。电脑上的 HTTPS 测试有响应，客户端也能建立到 TCP `995` 的连接，但反复更换服务端地址尝试，始终没有进入聊天界面。保持 TUN 开启，切到一个单跳节点重新扫码后，电脑很快进入了好友列表和聊天界面。
 
-## 一、 常见错误代码与客户端提示
+这次切换同时改变了转发路径和出口，具体原因尚未查明。这项实测只涉及当时的两条线路，无法判断其他链式代理的表现，也无法确定故障发生的频率。
 
-在未开启 TUN 模式或未关闭账号跨国登录限制时，KakaoTalk PC 端通常会出现以下典型报错或异常状态：
+1. 保持电脑端 TUN 开启，临时切到一个独立的单跳节点。
+2. 从 Windows 通知区域退出 KakaoTalk，再打开客户端并重新扫码。
+3. 以**电脑能进入好友列表、打开聊天**为准。手机确认和测试端口能建立 TCP 连接都只能说明各自那一步有响应。
+4. 如果单跳有效，可以用下面的规则只给 KakaoTalk 分流。
 
-* **错误代码 `[10060]` / `[10061]` / `[10013]`**：提示“无法连接至服务器，请检查网络设置或防火墙” (*Failed to connect to the server. Please check your network connection or firewall.*)。
-* **账号密码登录报错 `[999]` / `[9001]`**：输入正确的账号密码后，弹窗提示“由于网络连接问题登录失败”或“登录请求超时”。
-* **二维码区域异常**：二维码加载位置持续显示转圈加载（Loading）、提示“网络不稳定无法获取二维码”，或整个二维码区域直接显示为白块/空白。
+## v2rayN 分流：KakaoTalk 走单跳，其他代理流量走原链路
 
-###  二维码区域异常
+已验证环境为 Windows 版 KakaoTalk **26.10.0**、v2rayN **7.25.6** 和 Xray **26.11.9**。其他版本的界面、进程匹配和指定节点功能可能不同。
 
-正常情况下，KakaoTalk PC 登录界面应该显示用于手机扫码登录的二维码。
+1. 在 v2rayN 保持 **TUN** 开启，主界面的默认活动配置选回原来的链式代理。
+2. 在当前启用的路由方案中添加并启用规则。把规则的 **进程**设为 KakaoTalk 可执行文件的完整路径，**入站标签**设为 `tun`，**outboundTag** 选刚才验证可用的单跳节点。节点备注应当唯一，方便 v2rayN 解析到正确的配置。
+3. 将规则放在会先匹配 KakaoTalk 流量的通用规则之前，保存并重载 v2rayN。原有的其他分流与直连规则继续用于符合条件的流量。
+4. 打开 KakaoTalk，确认可以进入聊天。还可以在 v2rayN 的连接日志或 Xray 的出站统计里确认 KakaoTalk 命中单跳，并从其他软件发起一次走默认代理的请求确认链路。
 
-但在异常情况下可能出现：
+以下是 v2rayN 路由规则示例。把 `我的可用单跳节点` 换成自己的节点备注，安装路径不同时修改 `process`。完整路径保留 `.exe`，用正斜杠 `/`。若从界面添加规则，可按同样的字段逐项填写。 [v2rayN 自定义路由说明](https://github.com/2dust/v2rayN/wiki/Description-of-custom-routing-rules) · [Xray 进程匹配说明](https://xtls.github.io/config/routing.html#process)
 
-- 二维码区域一直显示 `Loading`
-- 二维码区域为空白
-- 二维码显示为白块
-- 长时间无法获取二维码
-- 提示网络连接异常
-- 二维码无法正常刷新
+```json
+[
+  {
+    "remarks": "KakaoTalk 单跳",
+    "enabled": true,
+    "type": "field",
+    "inboundTag": ["tun"],
+    "process": ["C:/Program Files/Kakao/KakaoTalk/KakaoTalk.exe"],
+    "outboundTag": "我的可用单跳节点"
+  }
+]
+```
 
-这种情况下，即使电脑浏览器可以正常访问互联网，KakaoTalk PC 仍然可能无法完成登录相关的网络请求。
+本次实测中，重载后 KakaoTalk 的聊天连接恢复，单跳出站有实际收发流量，普通代理请求也通过原来的链式代理完成了 HTTPS 测试。
 
+## 二维码没出来，或账号密码登录失败
 
-## 二、常见错误代码与客户端提示
+- 先看代理日志，确认 KakaoTalk 的连接是否进入代理。若客户端没有使用系统代理，可在代理软件中尝试开启 **TUN**，然后重开 KakaoTalk。v2rayN 的 TUN 开关通常在主界面底部。Clash Verge Rev 通常在设置里提供 TUN 开关，安装服务或驱动时以客户端提示为准。使用其他 VPN 时，先确认它的路由是否覆盖了 KakaoTalk 的连接。
+- 如果 KakaoTalk 明确提示国家或地区登录限制，检查 Kakao 账号安全设置和当前出口是否符合你的设置。普通的加载或超时无需先关闭账号保护，也无需先把手机和电脑的出口设为同一地区。
+- 如果 Windows 防火墙提示授权，先核对应用和需要使用的网络类型。按实际需要授权。
+- 若手机已确认，但电脑仍在转圈，优先做上面的单跳对照测试。该实测中重置本地数据后问题仍在，切换线路后才恢复。
 
-部分网络环境下，KakaoTalk PC 可能出现以下错误代码或连接异常。
+## 常见 Windows 网络错误
 
-| 错误代码 / 状态 | 常见表现 | 排查方向 |
-|---|---|---|
-| `10060` | 连接超时 | 网络、代理、防火墙、路由 |
-| `10061` | 连接被拒绝 | 网络、服务器连接、代理 |
-| `10013` | 连接被系统阻止 | 防火墙、权限、安全软件 |
-| `10054` | 连接被重置 | 网络链路、代理、中间设备 |
-| `10051` | 网络不可达 | 路由、VPN、虚拟网卡 |
-| `11001` | 主机名解析失败 | DNS |
-| `50113` | 登录 / 连接异常 | 网络环境、客户端状态 |
-| `50150` | 登录 / 连接异常 | 网络环境、客户端状态 |
-| `70103` | 登录 / 认证异常 | 账号、认证环境、网络 |
-| `70111` | 登录 / 认证异常 | 账号、认证环境、网络 |
+| 错误代码 | 含义 |
+| --- | --- |
+| `10060` | 连接超时 |
+| `10061` | 连接被拒绝 |
+| `10013` | 套接字操作被拒绝 |
+| `10054` | 现有连接被重置 |
+| `10051` | 网络不可达 |
+| `11001` | 找不到主机 |
 
-> **注意：**
->
-> 上述部分代码属于客户端或底层网络连接过程中可能出现的错误，并不意味着它们都是 KakaoTalk 官方专属错误码。
->
-> 因此，遇到错误代码时，应结合具体提示、网络环境和实际表现进行判断，而不要仅根据错误代码推断原因。
-
----
-
-## 二、 问题根源分析
-
-KakaoTalk PC 客户端出现登录故障主要有两个核心原因：
-
-1. **流量协议与路由接管失效**：KakaoTalk 客户端使用独立的私有 TCP/UDP 协议以及本地 API 进行身份鉴权与二维码抓取。常规 HTTP/SOCKS5 系统代理（System Proxy）无法接管该流量，导致客户端直连韩国服务器被阻断。
-2. **账号风控与跨国鉴权拦截（关键）**：KakaoTalk 拥有极严厉的异地/跨国风控机制。如果手机端 App 所在 IP 所在国与电脑客户端代理节点的国家/地区不一致（例如手机是国内真实 IP，电脑挂着韩国/香港代理），系统极易判定为异常登录并直接拦截二维码解析或账号鉴权。
-
----
-
-## 三、 前置检查：账号安全设置与节点地区对齐
-
-在配置电脑端代理之前，**请务必先完成以下两步调整**：
-
-1. **统一手机与电脑的节点地区**
-   * 登录和扫码时，确保**手机 App 与电脑客户端处于同一个国家/地区的节点**下（例如手机与电脑同时开启韩国节点或香港节点），避免因跨国 IP 变动触发风控拦截。
-2. **关闭手机端“国家/地区登录限制”**
-   * 打开手机 KakaoTalk App -> **设置（Gear Icon）** -> **Kakao 账户（Kakao Account）**。
-   * 找到 **按国家/地区限制登录（Login Restriction by Country）**。
-   * 输入密码校验后，将其切换为 **关闭/禁用（Disable）**（或将你电脑代理节点所在的国家/地区添加至“允许登录国家”列表中）。
-
----
-
-## 四、 核心解决方案：开启全局 TUN 模式
-
-接管系统网卡层面的所有流量是解决客户端私有协议连通性的关键。通过开启代理软件的 **TUN（虚拟网卡）模式**，将 KakaoTalk 的底层网络请求强行注入代理通道即可解决。
-
-根据你使用的代理客户端，选择以下任意一种方式操作：
-
-### 方案 A：使用 Clash Verge / Clash Verge Rev
-
-1. **安装服务模式（Service Mode）**
-   * 打开 Clash Verge，点击左侧 **设置（Settings）**。
-   * 找到 **服务模式（Service Mode）**，点击右侧的 **安装（Install）**（若已安装则忽略）。
-   * 安装完成后，应用会自动重启，服务模式旁会显示绿色图标。
-
-2. **开启 TUN 模式**
-   * 在 **设置（Settings）** 页面中，找到 **TUN 模式（TUN Mode）** 开关。
-   * 将 **TUN 模式** 切换为 **开启（On）**。
-
-3. **重新登录 KakaoTalk**
-   * 完全退出 KakaoTalk 客户端（在任务栏右下角图标处右键选择“退出”）。
-   * 重新打开 KakaoTalk，二维码即可瞬间加载，账号密码也可正常鉴权登录。
-
----
-
-### 方案 B：使用 v2rayN
-
-1. **开启自动配置系统代理与 TUN 模式**
-   * 打开 v2rayN 主界面。
-   * 在界面底部找到 **自动配置系统代理** 与 **清除系统代理** 开关区域。
-
-2. **启用 TUN 模式**
-   * 勾选底部或设置中的 **TUN 模式**（部分版本位于底部状态栏，点击切换为 `TUN 模式` 或 `开启 TUN`）。
-   * 首次开启可能会提示安装虚拟网卡驱动（如 `wintun`），点击 **确定/允许** 并完成驱动安装。
-<img width="1273" height="211" alt="image" src="https://github.com/user-attachments/assets/79f64360-20ed-4adb-a5c6-ec0c0ceb5502" />
-
-
-3. **重新登录 KakaoTalk**
-   * 彻底关闭 KakaoTalk 进程并重新启动。
-   * 此时 KakaoTalk 流量已通过虚拟网卡接管，刷新后二维码与账号登录均恢复正常。
-
----
-
-### 方案 C：其他代理客户端与私有 VPN（开启虚拟网卡 / 全局 TUN 模式）
-
-若使用的是其他代理软件（如 Sing-box、NekoBox、Clash Nyanpasu 等）或自建私有 VPN（如 WireGuard、Tailscale、OpenVPN），解决思路完全一致：**必须开启虚拟网卡（TUN / TAP）接管全局流量**。
-
-1. **Sing-box / NekoBox / Clash Nyanpasu 等通用代理客户端**
-   * **配置路径**：打开客户端设置（Settings）-> 找到 **TUN Mode（TUN 模式）** 或 **Inbound / 网卡接管** 开关。
-   * **运行要求**：右键点击软件图标，选择 **以管理员身份运行**，确保软件有权限在系统中创建 `wintun` 虚拟网卡设备。
-   * **切换启用**：开启 TUN 开关后，重启 KakaoTalk 客户端即可恢复登录。
-
-2. **WireGuard / OpenVPN / 自建私有 VPN**
-   * **路由设置**：私有 VPN 默认即工作在虚拟网卡（TUN/TAP）层，但需确保客户端配置中的 `AllowedIPs`（允许的 IP 范围）设置为全局接管 `0.0.0.0/0, ::/0`，而非仅接管内网网段（Split Tunneling）。
-   * **全局覆盖**：确保所有流量（包括 KakaoTalk 的私有协议 UDP/TCP 请求）均通过虚拟网卡隧道注入代理服务器。
-
----
-
-## 五、 注意事项
-
-* **管理员权限要求**：开启 TUN 模式需要调用系统虚拟网卡驱动，请确保代理软件（Clash Verge / v2rayN）以 **管理员身份运行**（可右键软件快捷方式 -> 属性 -> 兼容性 -> 勾选“以管理员身份运行此程序”）。
-* **防火墙放行**：首次开启 TUN 模式时若弹出 Windows 防火墙警告，请务必勾选 **专用网络和公用网络** 并点击“允许访问”。
-* **节点选择建议**：建议使用原生韩国/日本等亚洲低延迟节点，并保持手机与 PC 节点地区一致，以确保 KakaoTalk 消息收发与文件传输的稳定性。
-* 如果账号登录环境发生明显变化，例如：
-
-手机与 PC 使用完全不同的国家/地区网络出口
-短时间内频繁更换 IP
-使用不同国家/地区的代理节点
-新设备首次登录
-账号启用了国家/地区登录限制
-
-都可能导致登录流程出现额外验证、认证失败或者登录受限。
-
-因此，在排查问题时，建议尽量保持：
-
-手机端与 PC 端的网络出口环境稳定，并避免在登录过程中频繁切换国家/地区节点。
-
-如果 KakaoTalk 账号启用了相关的国家/地区登录限制，也应检查当前 PC 所在网络环境是否符合账号的登录限制条件。
-
----
+这些是 Windows Winsock 错误。请结合客户端原始提示与实际连接日志排查。 [Microsoft Winsock 错误代码](https://learn.microsoft.com/windows/win32/winsock/windows-sockets-error-codes-2)
 
 ## ☕ 赞赏与支持
 
 如果本教程成功帮您解决了 KakaoTalk 的登录问题，欢迎请作者喝杯咖啡！
 
-| 微信支付 (WeChat Pay) | 支付宝 (Alipay) |
-| :---: | :---: |
-|  | <img width="618" height="618" alt="image" src="https://github.com/user-attachments/assets/4d469f7c-182f-4b95-ab2a-062da30609c9" />
- />
- |
-
----
+<img width="310" alt="支付宝赞赏码" src="https://github.com/user-attachments/assets/4d469f7c-182f-4b95-ab2a-062da30609c9" />
